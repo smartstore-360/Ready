@@ -53,6 +53,7 @@ body.no-scroll{overflow:hidden}
 .role-staff .mgr{display:none!important}
 body:not(.role-staff) .staff-only{display:none!important}
 .no-expiry .dash-exp,.no-expiry .exp-only{display:none!important}
+.classic-inv .batch-col,body:not(.classic-inv) .classic-only{display:none!important}
 @media(max-width:699px){.role-staff .metrics .m-red{grid-column:1/-1}}
 h2{font-size:1.15rem}h3{font-size:1rem;font-weight:600}h4{font-size:.92rem;font-weight:600}
 .muted{color:var(--muted)}.small{font-size:.82rem}.bold{font-weight:700}.big{font-size:1.2rem}
@@ -626,13 +627,14 @@ button.xs{cursor:pointer}button.xs:hover{background:rgba(31,41,55,.8)}
           <button id="addInventoryButton" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus"></i>Add / Receive</button>
           <button id="updateInventoryButton" class="btn btn-info btn-sm"><i class="fa-solid fa-pen"></i>Update</button>
           <button id="deleteInventoryButton" class="btn btn-danger btn-sm"><i class="fa-solid fa-trash"></i>Delete</button>
+          <button id="batchesButton" class="btn btn-ghost btn-sm classic-only"><i class="fa-solid fa-layer-group"></i>Batches</button>
           <button id="templateButton" class="btn btn-ghost btn-sm"><i class="fa-solid fa-file-arrow-down"></i>Template</button>
           <button id="bulkUploadButton" class="btn btn-warn btn-sm"><i class="fa-solid fa-file-csv"></i>Bulk upload</button>
           <button id="exportInventoryButton" class="btn btn-ghost btn-sm"><i class="fa-solid fa-download"></i>Export</button>
         </div>
         <div class="row-between small muted mb"><span id="rowCount">Loading…</span><span id="selectedHint">Tap an item to select it</span></div>
         <div class="tbl-wrap"><table class="tbl stack selectable" id="inventoryTable">
-          <thead><tr><th>Name</th><th class="num">Stock</th><th>Batches</th><th class="exp-only">Expiry</th><th class="num">Avg cost</th><th class="num">Price</th><th class="num">Reorder</th><th>Status</th></tr></thead>
+          <thead><tr><th>Name</th><th class="num">Stock</th><th class="batch-col">Batches</th><th class="exp-only batch-col">Expiry</th><th class="num">Avg cost</th><th class="num">Price</th><th class="classic-only">Purchased</th><th class="num">Reorder</th><th>Status</th></tr></thead>
           <tbody id="inventoryTableBody"></tbody></table></div>
         <div class="pager" id="inventoryPagination"></div>
       </div>
@@ -1019,8 +1021,10 @@ const hasGAS = !!(window.google && google.script && google.script.run);
 const BRAND = { name: 'SmartStore 360', file: 'smartstore',
   // Template example rows: [name, cost, price, expiry (true = about a year ahead), name 2, cost 2, price 2]
   example: ['Example Soap 250g', 6.5, 9, '', 'Example Rice 5kg', 60, 75],
+  batchColumn: false,   // Inventory table: Batches column (true) or the classic Purchased column + a Batches button (false)
   expiry: false };   // expiry tracking (dates on batches, Inventory + dashboard stats). false = no expiry anywhere
 if (!BRAND.expiry) document.body.classList.add('no-expiry');
+if (!BRAND.batchColumn) document.body.classList.add('classic-inv');
 /* Tab-session keys are tied to THIS app's server, so two apps hosted on the same site (e.g. SmartStore and
    MediStore on one GitHub Pages account) never pick up each other's sign-in. */
 const APP_NS = (function (s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); })(hasGAS ? 'gas:' + location.pathname : API_URL);
@@ -2050,12 +2054,13 @@ const Inv = {
     rows.forEach(i => f.appendChild(el('tr', { class: this.selected && this.selected.lname === i.lname ? 'selected' : null, dataset: { name: i.lname } },
       el('td', { class: 'pc', 'data-label': 'Name', text: i.name }),
       el('td', { class: 'num', 'data-label': 'Stock', text: num(i.stock) }),
-      el('td', { 'data-label': 'Batches' }, i.batches > 0
+      !BRAND.batchColumn ? null : el('td', { 'data-label': 'Batches' }, i.batches > 0
         ? el('button', { type: 'button', class: 'pill-batch', dataset: { batches: i.name }, title: BRAND.expiry ? 'See batches and expiry dates' : 'See batches', text: i.batches + (i.batches === 1 ? ' batch' : ' batches') })
         : el('span', { class: 'muted', text: '—' })),
-      BRAND.expiry ? el('td', { 'data-label': 'Expiry' }, expBadge(i.expiry, i.expState)) : null,
+      BRAND.expiry && BRAND.batchColumn ? el('td', { 'data-label': 'Expiry' }, expBadge(i.expiry, i.expState)) : null,
       el('td', { class: 'num', 'data-label': 'Avg cost', text: i.cost == null ? '—' : money(i.cost) }),
       el('td', { class: 'num', 'data-label': 'Price', text: money(i.price) }),
+      BRAND.batchColumn ? null : el('td', { 'data-label': 'Purchased', text: i.date || '—' }),
       el('td', { class: 'num', 'data-label': 'Reorder at', text: num(i.reorder) }),
       el('td', { 'data-label': 'Status' }, el('span', { class: 'badge ' + statusCls(i.status), text: i.status })))));
     clear(tb).appendChild(f);
@@ -2109,6 +2114,11 @@ $('inventoryTableBody').addEventListener('click', e => {
 $('addInventoryButton').addEventListener('click', () => Inv.openAdd());
 $('updateInventoryButton').addEventListener('click', () => Inv.openEdit());
 $('exportInventoryButton').addEventListener('click', () => Inv.exportCSV());
+// Classic layout: batches (and per-batch write-off) open from the toolbar for the selected item
+$('batchesButton').addEventListener('click', () => {
+  if (!Inv.selected) { toast('Tap an item in the list first', 'error'); return; }
+  Batches.open(Inv.selected.name);
+});
 $('deleteInventoryButton').addEventListener('click', async () => {
   if (!Inv.selected) { toast('Tap an item in the list first', 'error'); return; }
   const it = Inv.selected;
