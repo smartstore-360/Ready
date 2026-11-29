@@ -4,11 +4,15 @@
  * requests: sales and data always go to the server, or to the outbox inside
  * the app when offline.
  */
-const VERSION = 'ss360-v3.16';
-const SHELL = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const APP = 'ss360';                 // brand prefix (SmartStore build: 'ss360')
+const LEGACY = ['ss360-v3.16', 'ss360-v3.17'];   // this app's cache names from before they included the site path
+// The cache name includes this copy's path, so two apps on one GitHub Pages site never delete each other's files
+const VERSION = APP + '-v4.1:' + self.registration.scope;
+const SHELL = ['./', './manifest.webmanifest', './icon-192.png?v=4', './icon-512.png?v=4', './apple-touch-icon.png?v=4'];
 const CDN = [
   ['https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap', 'no-cors'],
   ['https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css', 'no-cors'],
+  ['https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/webfonts/fa-solid-900.woff2', 'cors'],
   ['https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js', 'cors']
 ];
 const CDN_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net'];
@@ -26,7 +30,9 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k.startsWith('ss360-') && k !== VERSION).map(k => caches.delete(k)));
+    // Remove this app's older copies only (same brand AND same site path, or its legacy names)
+    const mine = k => LEGACY.indexOf(k) >= 0 || (k.startsWith(APP + '-') && k.endsWith(':' + self.registration.scope));
+    await Promise.all(keys.filter(k => mine(k) && k !== VERSION).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });
