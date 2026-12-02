@@ -10,7 +10,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "env": {
-    // Example (copy, rename, and put a comma between blocks):
-    // "shopname": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false }
+    "nicho": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false },
+    "steve": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false }
   }
 }
