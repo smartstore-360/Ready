@@ -1,0 +1,16 @@
+{
+  // SmartStore 360 – Cloudflare settings.
+  // The FIRST shop uses the Worker named "smartstore360" (deploy command: npx wrangler deploy).
+  // Every OTHER shop gets one block inside "env" below, and its own Worker named
+  // "smartstore360-<short name>" with deploy command: npx wrangler deploy --env <short name>
+  // Short names: lowercase letters, numbers and hyphens only.
+  "name": "smartstore360",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./_site" },
+  "workers_dev": true,
+  "preview_urls": false,
+  "env": {
+    // Example (copy, rename, and put a comma between blocks):
+    // "shopname": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false }
+  }
+}

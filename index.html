@@ -3676,6 +3676,36 @@ window.addEventListener('resize', debounce(() => { Nav.barHint(); if (S.tab === 
 
 Sales.render();
 Auth.boot();
+/* ---------------------------------------------------------
+   MOVED TO A NEW ADDRESS (only the OLD copy, e.g. GitHub Pages)
+   Put the new address between the quotes ONLY in the old copy, e.g.
+   const MOVED_TO = 'https://smartstore360.example.workers.dev/';
+   The Cloudflare build always empties it, so the new copy never loops.
+   Sales saved on this phone stay with this address, so the old copy waits
+   until nothing is left to send (any user), then opens the new address.
+   --------------------------------------------------------- */
+const MOVED_TO = '';
+if (MOVED_TO && !hasGAS) (function () {
+  let dest; try { dest = new URL(MOVED_TO); } catch (e) { return; }
+  if (dest.protocol !== 'https:' || dest.origin === location.origin) return;
+  const bar = document.createElement('div');
+  bar.setAttribute('role', 'status');
+  bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:100000;padding:10px 14px;font:600 14px/1.4 Poppins,system-ui,sans-serif;background:#fbbf24;color:#111;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.35)';
+  const txt = document.createElement('span'), a = document.createElement('a');
+  a.href = dest.href; a.textContent = dest.host; a.rel = 'noopener'; a.style.cssText = 'color:#111;font-weight:800;text-decoration:underline';
+  bar.appendChild(txt); document.body.appendChild(bar);
+  const say = (m) => { txt.textContent = m + ' '; txt.appendChild(a); };
+  let moving = false;
+  async function check() {
+    if (moving) return;
+    let n; try { n = ((await DB.qAll()) || []).length; } catch (e) { say(BRAND.name + ' has moved to'); return; }   // can't check: never move blindly
+    if (n > 0) { say(BRAND.name + ' has moved. This phone still has ' + n + ' sale' + (n === 1 ? '' : 's') + '/payment' + (n === 1 ? '' : 's') + ' not yet sent. Stay online and signed in here (the person who made ' + (n === 1 ? 'it' : 'them') + ' may need to sign in), or tap the connection chip to send or fix ' + (n === 1 ? 'it' : 'them') + '. You will be moved automatically. New address:'); return; }
+    if (!navigator.onLine) { say(BRAND.name + ' has moved. Connect to the internet to open the new address:'); return; }
+    moving = true; say(BRAND.name + ' has moved. Opening the new address…');
+    setTimeout(() => location.replace(dest.href), 2500);
+  }
+  check(); setInterval(check, 15000); window.addEventListener('online', check);
+})();
 if (!hasGAS && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').then(reg => {
     // Phones keep the app open for days: look for a new version every few hours and when it comes back to the front
