@@ -11,6 +11,8 @@
   "preview_urls": false,
   "env": {
     "nicho": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false },
-    "steve": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false }
+    "steve": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false },
+ "dorithy": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false },
+ "new": { "assets": { "directory": "./_site" }, "workers_dev": true, "preview_urls": false }
   }
 }
