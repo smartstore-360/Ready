@@ -506,7 +506,7 @@ button.xs{cursor:pointer}button.xs:hover{background:rgba(31,41,55,.8)}
 
   <footer class="login-foot">
     <div class="foot-lines">
-      <!-- <span class="foot-bold">SmartStore 360 &nbsp;•&nbsp; v4.1 &nbsp;•&nbsp; Nov 2026</span> -->
+      <!-- <span class="foot-bold">SmartStore 360 &nbsp;•&nbsp; v4.2 &nbsp;•&nbsp; Nov 2026</span> -->
       <span>© <span id="yr"></span> SmartStore 360</span>
     </div>
   </footer>
@@ -1343,10 +1343,19 @@ const Outbox = {
   /** Amount of unsent payments for one customer (shown as already paid on the Debtors page). */
   paidPending(key) { let n = 0; this.items.forEach(it => { if (it.pay && it.pay.customerKey === key && it.status !== 'failed') n += Number(it.pay.amount) || 0; }); return Math.round(n * 100) / 100; },
   async add(sale) {
-    const it = { ref: sale.clientRef, user: this.me(), by: S.user.username, at: Date.now(), status: 'sending', lastTry: Date.now(), tries: 1, sale: sale };
+    const it = { ref: sale.clientRef, user: this.me(), by: S.user.username, at: Date.now(), status: 'sending', lastTry: Date.now(), tries: 1, sale: sale,
+      autoDate: !sale.date || sale.date === S.today };   // a sale dated "today" is re-dated by the server from its age
     await DB.qPut(it);
     this.items = this.items.filter(x => x.ref !== it.ref).concat([it]); this.paint();
     return it;
+  },
+  redated: new Set(),
+  /** Was this item dated "today" when made? Older saved items have no flag: a staff/offline sale was always "today". */
+  autoDated(it) {
+    if (it.pay) return true;
+    if (typeof it.autoDate === 'boolean') return it.autoDate;
+    const made = localYMD(new Date(it.at || Date.now()));   // legacy: today-dated unless clearly back-dated
+    return !it.sale.date || it.sale.date >= new Date(Date.parse(made + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
   },
   async set(it, patch) { Object.assign(it, patch); try { await DB.qPut(it); } catch (e) { /* kept in memory */ } this.paint(); },
   async remove(ref) { try { await DB.qDel(ref); } catch (e) { /* ignore */ } this.items = this.items.filter(x => x.ref !== ref); this.paint(); },
@@ -1356,14 +1365,19 @@ const Outbox = {
     let sent = 0, failed = 0, paid = 0;
     try {
       await this.load();   // other tabs may have sent or added sales
-      const list = this.mine().filter(i => !this.inflight.has(i.ref) && (onlyRef ? i.ref === onlyRef
-        : i.status === 'pending' || i.status === 'sending'));
+      // Also retry (once per sign-in) items refused for a date reason: they can now be dated correctly
+      const list = this.mine().filter(i => !this.inflight.has(i.ref) && (onlyRef === '*' ? true : onlyRef ? i.ref === onlyRef
+        : i.status === 'pending' || i.status === 'sending' || (i.status === 'failed' && /future|date/i.test(i.error || '') && !this.redated.has(i.ref))));
+      list.forEach(i => { if (i.status === 'failed') this.redated.add(i.ref); });
       for (const it of list) {
         if (!S.token) break;
         await this.set(it, { status: 'sending', lastTry: Date.now(), tries: (it.tries || 0) + 1 });
         this.inflight.add(it.ref);
         try {
-          if (it.pay) { await call('recordCreditPayment', it.pay); paid++; } else await call('submitSaleData', it.sale);
+          // ageMs = how long ago it was made, measured on this phone (immune to a wrong phone clock)
+          // A saved item is always sent as "offline" (it has a ref), so the server can re-date it and recognise a resend
+          const age = Object.assign({ offline: true }, this.autoDated(it) ? { ageMs: Math.max(0, Date.now() - it.at) } : {});
+          if (it.pay) { await call('recordCreditPayment', Object.assign({}, it.pay, age)); paid++; } else await call('submitSaleData', Object.assign({}, it.sale, age));
           await this.remove(it.ref); sent++;
         } catch (e) {
           if (['NETWORK', 'BUSY', 'AUTH', 'CONFIG'].indexOf(e.code) >= 0) { await this.set(it, { status: 'pending' }); break; }
@@ -1424,7 +1438,8 @@ const Outbox = {
     });
     Object.keys(others).forEach(name => body.appendChild(el('p', { class: 'small muted mt',
       text: others[name] + (others[name] === 1 ? ' item' : ' items') + ' by ' + name + ' will be sent when ' + name + ' signs in on this phone.' })));
-    $('outboxSend').disabled = !mine.some(i => i.status !== 'failed') || !S.token;
+    $('outboxSend').disabled = !mine.length || !S.token;
+    $('outboxSend').textContent = mine.some(i => i.status === 'failed') ? 'Send all again' : 'Send now';
   },
   payItem(it) {
     const p = it.pay, bad = it.status === 'failed', m = it.meta || {};
@@ -1452,15 +1467,22 @@ const Outbox = {
   }
 };
 $('netChip').addEventListener('click', () => Outbox.open());
-$('outboxSend').addEventListener('click', async () => { await Outbox.sync(); Outbox.renderList(); });
+$('outboxSend').addEventListener('click', async () => { await Outbox.sync('*'); Outbox.renderList(); });   // "Send now" retries refused items too
 setInterval(() => { if (S.token && Outbox.mine().some(i => i.status !== 'failed')) Outbox.sync(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.token) Outbox.sync(); });
 /** Keeps S.today correct if the app is left open past midnight. Returns true if the day changed. */
-function refreshToday() {
-  // Follow the SERVER's calendar: shift the phone's date by the difference seen at sign-in,
-  // so a phone with a wrong clock can't move sales to the wrong day.
+/**
+ * Today's date in the SHOP's time zone, from the SERVER's clock: the phone's clock error (S.skew, measured at
+ * sign-in, to the millisecond) is cancelled out, so a phone set to the wrong time, AM/PM or time zone still dates
+ * sales correctly. Falls back to the older whole-day correction if the server didn't send its clock.
+ */
+function shopToday() {
+  if (typeof S.skew === 'number' && typeof S.tzOff === 'number') return new Date(Date.now() + S.skew + S.tzOff).toISOString().slice(0, 10);
   const base = new Date(localYMD() + 'T00:00:00Z'); base.setUTCDate(base.getUTCDate() + (S.dayShift || 0));
-  const t = base.toISOString().slice(0, 10);
+  return base.toISOString().slice(0, 10);
+}
+function refreshToday() {
+  const t = shopToday();
   if (t > S.today) { S.today = t; Sales.resetDate(); return true; }
   return false;
 }
@@ -3581,20 +3603,27 @@ const Auth = {
       $('password').select();
     } finally { this.busy(false); }
   },
-  ctx(r) { return { token: S.token, user: r.user, perms: r.perms || {}, idleMinutes: r.idleMinutes, dayShift: S.dayShift || 0, dk: S.dk || null }; },
+  ctx(r) { return { token: S.token, user: r.user, perms: r.perms || {}, idleMinutes: r.idleMinutes, dayShift: S.dayShift || 0, skew: S.skew, tzOff: S.tzOff, dk: S.dk || null }; },
   /** This tab's session details (for a reload while offline). Cleared when the tab closes. */
   persist(idleMinutes) {
-    tabStore.set(CTX_KEY, JSON.stringify({ user: S.user, perms: S.perms, idleMinutes: idleMinutes, dayShift: S.dayShift, dk: S.dk || null }));
+    tabStore.set(CTX_KEY, JSON.stringify({ user: S.user, perms: S.perms, idleMinutes: idleMinutes, dayShift: S.dayShift, skew: S.skew, tzOff: S.tzOff, dk: S.dk || null }));
   },
   start(token, r, offline, keyLater) {
     S.token = token; S.user = r.user; S.perms = r.perms || {}; S.signedInAt = new Date(); S.offline = !!offline;
-    if (offline) {   // no server date: use this phone's date, corrected the same way as at the last online sign-in
+    if (offline) {   // no server: use this phone's clock, corrected by the error measured at the last online sign-in
       S.dayShift = r.dayShift || 0;
-      const d = new Date(localYMD() + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + S.dayShift); S.today = d.toISOString().slice(0, 10);
+      S.skew = typeof r.skew === 'number' ? r.skew : null; S.tzOff = typeof r.tzOff === 'number' ? r.tzOff : null;
+      S.today = shopToday();
       Net.set(false);
     } else {
       S.today = r.today || localYMD();
       S.dayShift = Math.round((Date.parse(S.today + 'T00:00:00Z') - Date.parse(localYMD() + 'T00:00:00Z')) / 86400000) || 0;
+      if (typeof r.now === 'number') {
+        S.skew = r.now - Date.now(); S.tzOff = (Number(r.tzOffsetMin) || 0) * 60000;
+        const h = Math.abs(S.skew) / 3600000;
+        if (h >= 0.25) setTimeout(() => toast("This phone's clock is " + (h >= 1 ? Math.round(h) + ' hour(s)' : Math.round(h * 60) + ' minutes') + ' ' + (S.skew < 0 ? 'ahead' : 'behind') +
+          '. Sales are still dated correctly, but please fix it in the phone\'s Settings → Date & time (turn on automatic time).', 'error'), 1500);
+      } else { S.skew = null; S.tzOff = null; }
     }
     tabStore.set(TOKEN_KEY, token);
     this.persist(r.idleMinutes);
@@ -3676,36 +3705,6 @@ window.addEventListener('resize', debounce(() => { Nav.barHint(); if (S.tab === 
 
 Sales.render();
 Auth.boot();
-/* ---------------------------------------------------------
-   MOVED TO A NEW ADDRESS (only the OLD copy, e.g. GitHub Pages)
-   Put the new address between the quotes ONLY in the old copy, e.g.
-   const MOVED_TO = 'https://smartstore360.example.workers.dev/';
-   The Cloudflare build always empties it, so the new copy never loops.
-   Sales saved on this phone stay with this address, so the old copy waits
-   until nothing is left to send (any user), then opens the new address.
-   --------------------------------------------------------- */
-const MOVED_TO = '';
-if (MOVED_TO && !hasGAS) (function () {
-  let dest; try { dest = new URL(MOVED_TO); } catch (e) { return; }
-  if (dest.protocol !== 'https:' || dest.origin === location.origin) return;
-  const bar = document.createElement('div');
-  bar.setAttribute('role', 'status');
-  bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:100000;padding:10px 14px;font:600 14px/1.4 Poppins,system-ui,sans-serif;background:#fbbf24;color:#111;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.35)';
-  const txt = document.createElement('span'), a = document.createElement('a');
-  a.href = dest.href; a.textContent = dest.host; a.rel = 'noopener'; a.style.cssText = 'color:#111;font-weight:800;text-decoration:underline';
-  bar.appendChild(txt); document.body.appendChild(bar);
-  const say = (m) => { txt.textContent = m + ' '; txt.appendChild(a); };
-  let moving = false;
-  async function check() {
-    if (moving) return;
-    let n; try { n = ((await DB.qAll()) || []).length; } catch (e) { say(BRAND.name + ' has moved to'); return; }   // can't check: never move blindly
-    if (n > 0) { say(BRAND.name + ' has moved. This phone still has ' + n + ' sale' + (n === 1 ? '' : 's') + '/payment' + (n === 1 ? '' : 's') + ' not yet sent. Stay online and signed in here (the person who made ' + (n === 1 ? 'it' : 'them') + ' may need to sign in), or tap the connection chip to send or fix ' + (n === 1 ? 'it' : 'them') + '. You will be moved automatically. New address:'); return; }
-    if (!navigator.onLine) { say(BRAND.name + ' has moved. Connect to the internet to open the new address:'); return; }
-    moving = true; say(BRAND.name + ' has moved. Opening the new address…');
-    setTimeout(() => location.replace(dest.href), 2500);
-  }
-  check(); setInterval(check, 15000); window.addEventListener('online', check);
-})();
 if (!hasGAS && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').then(reg => {
     // Phones keep the app open for days: look for a new version every few hours and when it comes back to the front
